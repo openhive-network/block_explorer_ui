@@ -18,7 +18,7 @@ Web-based GUI for exploring Hive blockchain data. Features include:
 - **Framework**: Next.js 16 (built with `--webpack`), React 19, TypeScript 5.9 (strict mode)
 - **Styling**: Tailwind CSS 4 (CSS-first config in `styles/theme.css`), Shadcn UI (Radix UI primitives)
 - **Data Fetching**: React Query (TanStack Query) 5
-- **Blockchain**: @hiveio/wax 1.28.8 (Hive release line), @hiveio/healthchecker-component
+- **Blockchain**: @hiveio/wax 1.28.10-rc1 (Hive release line), @hiveio/healthchecker-component
 - **Versions**: ccc's pnpm catalogs (`catalog:<name>` in `package.json`; `pnpm-workspace.yaml` links `npm-common-config/pnpm-config/pnpm-workspace.yaml`). Bump a catalogued package in ccc, not here
 - **Charts**: ECharts 5.6.0, Recharts 2.9.2
 - **Testing**: Playwright 1.64.1 (Chromium, Firefox, WebKit)

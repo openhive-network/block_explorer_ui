@@ -15,9 +15,10 @@ variables:
   # Temporary: separate clone path prevents clone-strategy jobs from erasing
   # fetch workspaces during transition. Remove once all projects use fetch.
   GIT_CLONE_PATH: $CI_BUILDS_DIR/fetch/$CI_RUNNER_SHORT_TOKEN/$CI_CONCURRENT_ID/$CI_PROJECT_PATH
-  # npm-common-config is ccc's develop: pnpm-workspace.yaml links its catalogs.
+  # pnpm-workspace.yaml links npm-common-config's catalogs, which pnpm-lock.yaml
+  # records: check out the pinned gitlink (no --remote), so a commit builds the same
+  # catalog whenever it is built. Move the gitlink and the lockfile together.
   GIT_SUBMODULE_STRATEGY: recursive
-  GIT_SUBMODULE_UPDATE_FLAGS: --remote
 
   # Source change detection patterns
   SOURCE_CODE_PATTERNS: "^(pages/|components/|hooks/|services/|utils/|types/|contexts/|styles/|i18n/|public/|app/|lib/|helpers/|Config\\.ts|next\\.config\\.js|tailwind\\.config\\.js|postcss\\.config\\.js|tsconfig\\.json|components\\.json|package\\.json|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|\\.npmrc|npm-common-config|Dockerfile|docker-bake\\.hcl|docker/)"
