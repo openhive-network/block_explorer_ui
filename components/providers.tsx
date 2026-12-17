@@ -37,7 +37,10 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 import { SearchesContextProvider } from "@/contexts/SearchesContext";
 import { HealthCheckerContextProvider } from "@/contexts/HealthCheckerContext";
 import { NodeSupportContextProvider } from "@/contexts/NodeSupportContext";
-import { EndpointUnsupportedError } from "@/utils/nodeSupport";
+import {
+  AppDisabledError,
+  EndpointUnsupportedError,
+} from "@/utils/nodeSupport";
 import { nodeSupportStore } from "@/utils/nodeSupportStore";
 import { WaxError } from "@hiveio/wax";
 
@@ -46,6 +49,7 @@ import { AuthContextProvider } from "@/contexts/AuthContext";
 import { WatchlistProvider } from "@/contexts/WatchlistContext";
 import SeoFallback from "@/components/seo/SeoFallback";
 import type { SeoMeta } from "@/utils/seo";
+import { deploySettings } from "@/utils/deploySettings";
 
 // This component lives *inside* the SettingsProvider, so it can safely call useSettings().
 // Its job is to manage the dynamic layout width based on the setting.
@@ -101,6 +105,7 @@ const Providers: React.FC<{ children: ReactNode; seo?: SeoMeta }> = ({
     isDashboardRouteRef.current =
       router.pathname === "/" ||
       (router.pathname === "/[accountName]" &&
+        deploySettings.accountAnalytics &&
         router.query.activeTab === "analytics");
   }, [router.pathname, router.query.activeTab]);
 
@@ -126,6 +131,8 @@ const Providers: React.FC<{ children: ReactNode; seo?: SeoMeta }> = ({
 
         queryCache: new QueryCache({
           onError: (error: any, query) => {
+            // The deployment switched the app off; whatever asked has nothing to show.
+            if (error instanceof AppDisabledError) return;
             // A missing endpoint is recorded for the active node so the widget's
             // gate can show its inline "Unavailable" card.
             if (error instanceof EndpointUnsupportedError) {
@@ -166,7 +173,7 @@ const Providers: React.FC<{ children: ReactNode; seo?: SeoMeta }> = ({
 
   return (
     <QueryClientProvider client={queryClient}>
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale={deploySettings.defaultLanguage}>
         <SettingsProvider>
           <AuthContextProvider>
             <WatchlistProvider>

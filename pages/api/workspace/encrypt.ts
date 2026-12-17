@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import crypto from "crypto";
 import { config } from "@/Config";
 import { workspaceLimiter } from "@/utils/RateLimit";
+import { deploySettings, rejectUnavailable } from "@/utils/deploySettings";
 import {
   getSessionUser,
   deriveUserEncryptionKey,
@@ -14,6 +15,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse
 ) {
+  if (!deploySettings.dashboardSync) return rejectUnavailable(res);
   if (req.method !== "POST") return res.status(405).end();
 
   const ip =
@@ -37,6 +39,13 @@ export default async function handler(
   // Reject the legacy Hivesigner sentinel — it has no real username to derive a key from
   if (!username || username === "__hivesigner__") {
     return res.status(401).json({ error: "unauthorized" });
+  }
+
+  // The client names the account it acts for. If the session cookie is
+  // another account's (a switch or another tab mid-change), refuse rather than
+  // use that account's key on this account's workspace.
+  if (req.body?.expectedUser !== username) {
+    return res.status(409).json({ error: "session_user_mismatch" });
   }
 
   const { data } = req.body;

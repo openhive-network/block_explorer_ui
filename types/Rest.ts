@@ -13,6 +13,12 @@ export const extendedRest = {
       result: Number,
       urlPath: "last-synced-block",
     },
+    hardforks: {
+      params: undefined,
+      result: Hive.Hardfork,
+      responseArray: true,
+      urlPath: "hardforks",
+    },
     blockSearch: {
       params: Hive.BlockSearchParams,
       result: Hive.BlockByOpResponse,
@@ -36,6 +42,11 @@ export const extendedRest = {
       params: Hive.GetVotesHistoryParams,
       result: Hive.WitnessesVotesHistoryResponse,
       urlPath: "witnesses/{accountName}/votes/history",
+    },
+    proposals: {
+      params: Hive.GetProposalsParams,
+      result: Hive.ProposalsResponse,
+      urlPath: "proposals",
     },
     proposalVotes: {
       params: Hive.GetProposalVotesParams,
@@ -112,6 +123,12 @@ export const extendedRest = {
       responseArray: true,
       urlPath: "total_wallet_addresses",
     },
+    hbdStatus: {
+      params: Hive.HbdStatusParams,
+      result: Hive.HbdStatusResponse,
+      responseArray: true,
+      urlPath: "hbd/status",
+    },
   },
   "hafah-api": {
     block: {
@@ -171,11 +188,6 @@ export const extendedRest = {
       params: Hive.GetBlockGlobalStateParams,
       result: Hive.BlockDetails,
       urlPath: "global-state",
-    },
-    blockNumberByDate: {
-      params: Hive.GetBlockByTimeParams,
-      result: Number,
-      urlPath: "block-number-by-date/{date}",
     },
   },
   "balance-api": {

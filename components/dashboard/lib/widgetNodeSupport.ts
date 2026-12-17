@@ -120,6 +120,7 @@ export const WIDGET_NODE_SUPPORT: Record<string, WidgetNodeSupport> = {
     endpoint: "hafbe-api:operation-type-statistics",
   },
   "network-growth": { app: "hafbe-api", endpoint: "hafbe-api:wallet-stats" },
+  "hbd-health": { app: "hafbe-api", endpoint: "hafbe-api:hbd-status" },
   "tx-stats": {
     app: "hafbe-api",
     endpoint: "hafbe-api:transaction-statistics",
@@ -132,6 +133,34 @@ export const WIDGET_NODE_SUPPORT: Record<string, WidgetNodeSupport> = {
   "last-blocks": { app: "hafbe-api" },
   // Same witness list as top-witnesses, so it fails the same way without hafbe.
   "witness-schedule": { app: "hafbe-api" },
+};
+
+// The same for the account Analytics reports, keyed by report type.
+export const REPORT_NODE_SUPPORT: Record<string, WidgetNodeSupport> = {
+  contentActivity: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:content-stats",
+  },
+  rcFootprint: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:dapp-footprint",
+  },
+  rcConsumption: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:rc-footprint",
+  },
+  financialSummary: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:financial-summary",
+  },
+  socialInteractions: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:account-interactions",
+  },
+  communityActivity: {
+    app: "haf-stats-api",
+    endpoint: "haf-stats-api:community-activity",
+  },
 };
 
 export const getWidgetNodeSupport = (

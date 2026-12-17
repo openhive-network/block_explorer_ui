@@ -18,6 +18,10 @@ import {
 import { cn } from "@/lib/utils";
 import useManabars from "@/hooks/api/accountPage/useManabars";
 import useUnclaimedRewards from "@/hooks/api/common/useUnclaimedRewards";
+import useGovernanceWeight from "@/hooks/api/common/useGovernanceWeight";
+import ClaimRewardsButton from "@/components/account/ClaimRewardsButton";
+import AccountSwitcher from "./AccountSwitcher";
+import GovernanceWeightRow from "./GovernanceWeightRow";
 import { useSettings } from "@/contexts/SettingsContext";
 import RadialProgress from "@/components/RadialProgress";
 import { Progress } from "@/components/ui/progress";
@@ -25,6 +29,7 @@ import { secondsUntilFull } from "@/utils/manaRecharge";
 import { formatShortDuration } from "@/utils/TimeUtils";
 import { useWorkspaceSync } from "@/hooks/api/useWorkspaceSync";
 import { buildBundle, hasLocalChanges } from "@/utils/workspaceSync";
+import { deploySettings } from "@/utils/deploySettings";
 import { diffBundles } from "@/utils/workspaceDiff";
 import {
   fetchCloudBundle,
@@ -32,8 +37,7 @@ import {
 } from "@/utils/workspaceCloud";
 import { toast } from "sonner";
 
-import keychainLogo from "@/lib/smart-signer/logo/keychain.png";
-import Hslogo from "@/lib/smart-signer/logo/hivesigner.svg";
+import { getImageSrc } from "@/utils/PathUtils";
 
 import {
   Tooltip,
@@ -48,13 +52,11 @@ const UserNavItem = ({
   title,
   closeMenu,
   shallow = false,
-  badge,
 }: {
   href: string;
   title: string;
   closeMenu: () => void;
   shallow?: boolean;
-  badge?: React.ReactNode;
 }) => (
   <Link
     href={href}
@@ -64,7 +66,6 @@ const UserNavItem = ({
     onClick={closeMenu}
   >
     <span>{title}</span>
-    {badge}
   </Link>
 );
 
@@ -90,6 +91,7 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
 
   const { manabarsData } = useManabars(username || "", true);
   const { hasUnclaimedRewards } = useUnclaimedRewards(username);
+  const { weight, isWeightError } = useGovernanceWeight(username);
   const { syncStatus, syncWorkspace, lastBundleBytes } = useWorkspaceSync();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isUnsynced, setIsUnsynced] = useState(false);
@@ -123,7 +125,9 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
   };
 
   useEffect(() => {
-    setIsUnsynced(!!username && hasLocalChanges(username));
+    setIsUnsynced(
+      deploySettings.dashboardSync && !!username && hasLocalChanges(username)
+    );
     if (syncStatus === "success") toast.dismiss("workspace-cloud-differs");
   }, [username, isOpen, syncStatus]);
 
@@ -131,7 +135,7 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
     () => ({
       keychain: {
         name: "Hive Keychain",
-        logo: keychainLogo,
+        logo: "/logos/keychain.png",
         description: t("auth.keychainDescription"),
         bgColor: "bg-red-50 dark:bg-red-950/20",
         borderColor: "border-red-200 dark:border-red-800/30",
@@ -139,7 +143,7 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
       },
       hivesigner: {
         name: "Hivesigner",
-        logo: Hslogo,
+        logo: "/logos/hivesigner.svg",
         description: t("auth.hivesignermessage"),
         bgColor: "bg-blue-50 dark:bg-blue-950/20",
         borderColor: "border-blue-200 dark:border-blue-800/30",
@@ -155,7 +159,10 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node))
+      const target = e.target as Element;
+      // On touch, the menu's tooltips are popovers portalled outside it.
+      if (target.closest?.("[data-radix-popper-content-wrapper]")) return;
+      if (menuRef.current && !menuRef.current.contains(target))
         setIsOpen(false);
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -216,7 +223,7 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
                     <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-black/5 flex items-center justify-center shadow-xs">
                       {config && (
                         <img
-                          src={config.logo.src}
+                          src={getImageSrc(config.logo)}
                           alt="logo"
                           width={20}
                           height={20}
@@ -246,6 +253,8 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
               </Tooltip>
             </TooltipProvider>
           </div>
+
+          <AccountSwitcher onSwitched={() => setIsOpen(false)} />
 
           {/* Mana / RC Section */}
           {!!manabarsData && (
@@ -364,162 +373,168 @@ const LoggedUserNav: React.FC<{ isMobile?: boolean }> = ({ isMobile }) => {
               title={t("auth.myProfile")}
               closeMenu={() => setIsOpen(false)}
             />
-            <UserNavItem
-              href={`/@${username}?section=wallet`}
-              title={t("auth.myWallet")}
-              closeMenu={() => setIsOpen(false)}
-              shallow={isOnOwnProfile}
-              badge={
-                hasUnclaimedRewards && (
-                  <span className="ms-auto flex items-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                    <span className="h-2 w-2 rounded-full bg-amber-500" />
-                    <span className="text-current">
-                      {t("auth.unclaimedRewards")}
-                    </span>
-                  </span>
-                )
-              }
-            />
-            <UserNavItem
-              href={`/proposals?voter=${username}&status=all`}
-              title={t("auth.myVotedProposals")}
-              closeMenu={() => setIsOpen(false)}
-            />
+            {/* The claim button sits beside the link, not inside it, and drops
+                below it when a long translation doesn't fit. */}
+            <div className="flex flex-wrap items-center">
+              <div className="flex-1">
+                <UserNavItem
+                  href={`/@${username}?section=wallet`}
+                  title={t("auth.myWallet")}
+                  closeMenu={() => setIsOpen(false)}
+                  shallow={isOnOwnProfile}
+                />
+              </div>
+              <ClaimRewardsButton className="mx-2.5" />
+            </div>
+            {deploySettings.proposals && (
+              <UserNavItem
+                href={`/proposals?voter=${username}&status=all`}
+                title={t("auth.myVotedProposals")}
+                closeMenu={() => setIsOpen(false)}
+              />
+            )}
             <UserNavItem
               href={`/witnesses?voter=${username}`}
               title={t("auth.myWitnessVotes")}
               closeMenu={() => setIsOpen(false)}
             />
+            {!isWeightError && <GovernanceWeightRow weight={weight} />}
 
             <div className="my-1 border-t border-border/40 mx-1" />
 
-            <TooltipProvider>
-              <Tooltip
-                open={isUnsynced || syncStatus !== "idle" ? undefined : false}
-              >
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={syncWorkspace}
-                    disabled={syncStatus === "syncing" || !isUnsynced}
-                    className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium hover:bg-secondary/60 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed"
+            {deploySettings.dashboardSync && (
+              <>
+                <TooltipProvider>
+                  <Tooltip
+                    open={
+                      isUnsynced || syncStatus !== "idle" ? undefined : false
+                    }
                   >
-                    {syncStatus === "syncing" && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    )}
-                    {syncStatus === "success" && (
-                      <CheckCircle2 className="h-4 w-4" color="#22c55e" />
-                    )}
-                    {syncStatus === "error" && (
-                      <span className="relative">
-                        <AlertCircle className="h-4 w-4" color="#ef4444" />
-                        {isUnsynced && (
-                          <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-400" />
+                    <TooltipTrigger asChild>
+                      <button
+                        onClick={syncWorkspace}
+                        disabled={syncStatus === "syncing" || !isUnsynced}
+                        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium hover:bg-secondary/60 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {syncStatus === "syncing" && (
+                          <Loader2 className="h-4 w-4 animate-spin" />
                         )}
-                      </span>
-                    )}
-                    {syncStatus === "oversized" && (
-                      <AlertCircle className="h-4 w-4" color="#f59e0b" />
-                    )}
-                    {syncStatus === "idle" && (
-                      <span className="relative">
-                        <CloudUpload className="h-4 w-4" />
-                        {isUnsynced && (
-                          <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-400" />
+                        {syncStatus === "success" && (
+                          <CheckCircle2 className="h-4 w-4" color="#22c55e" />
                         )}
-                      </span>
-                    )}
-                    <span>{t("settingsPage.workspaceSyncButton")}</span>
-                    {isUnsynced &&
-                      (syncStatus === "idle" || syncStatus === "error") && (
-                        <span className="ml-auto text-xs text-amber-500 font-normal">
-                          {t("workspaceSync.unsyncedLabel")}
-                        </span>
-                      )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent
-                    side="left"
-                    className="max-w-[200px] text-center"
-                  >
-                    {isUnsynced
-                      ? t("workspaceSync.unsyncedTooltip")
-                      : t("workspaceSync.noChangesToSync")}
-                  </TooltipContent>
-                </TooltipPortal>
-              </Tooltip>
-            </TooltipProvider>
+                        {syncStatus === "error" && (
+                          <span className="relative">
+                            <AlertCircle className="h-4 w-4" color="#ef4444" />
+                            {isUnsynced && (
+                              <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-400" />
+                            )}
+                          </span>
+                        )}
+                        {syncStatus === "oversized" && (
+                          <AlertCircle className="h-4 w-4" color="#f59e0b" />
+                        )}
+                        {syncStatus === "idle" && (
+                          <span className="relative">
+                            <CloudUpload className="h-4 w-4" />
+                            {isUnsynced && (
+                              <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-400" />
+                            )}
+                          </span>
+                        )}
+                        <span>{t("settingsPage.workspaceSyncButton")}</span>
+                        {isUnsynced &&
+                          (syncStatus === "idle" || syncStatus === "error") && (
+                            <span className="ml-auto text-xs text-amber-500 font-normal">
+                              {t("workspaceSync.unsyncedLabel")}
+                            </span>
+                          )}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipPortal>
+                      <TooltipContent
+                        side="left"
+                        className="max-w-[200px] text-center"
+                      >
+                        {isUnsynced
+                          ? t("workspaceSync.unsyncedTooltip")
+                          : t("workspaceSync.noChangesToSync")}
+                      </TooltipContent>
+                    </TooltipPortal>
+                  </Tooltip>
+                </TooltipProvider>
 
-            {/* The other direction: the prompt shown at login is otherwise the
+                {/* The other direction: the prompt shown at login is otherwise the
                 only way to pull the saved workspace back. */}
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={handleRestoreFromChain}
-                    disabled={isRestoring}
-                    className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium hover:bg-secondary/60 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    {isRestoring ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <CloudDownload className="h-4 w-4" />
-                    )}
-                    <span>{t("workspaceSync.restoreFromChainButton")}</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent
-                    side="left"
-                    className="max-w-[200px] text-center"
-                  >
-                    {t("workspaceSync.restoreFromChainTooltip")}
-                  </TooltipContent>
-                </TooltipPortal>
-              </Tooltip>
-            </TooltipProvider>
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        onClick={handleRestoreFromChain}
+                        disabled={isRestoring}
+                        className="relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium hover:bg-secondary/60 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {isRestoring ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CloudDownload className="h-4 w-4" />
+                        )}
+                        <span>{t("workspaceSync.restoreFromChainButton")}</span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipPortal>
+                      <TooltipContent
+                        side="left"
+                        className="max-w-[200px] text-center"
+                      >
+                        {t("workspaceSync.restoreFromChainTooltip")}
+                      </TooltipContent>
+                    </TooltipPortal>
+                  </Tooltip>
+                </TooltipProvider>
 
-            {/* RC info row */}
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1.5 ml-6 cursor-default">
-                    <Info className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-                    <span className="text-[10px]">
-                      {t("workspaceSync.rcInfo")}
-                      {lastBundleBytes !== null && (
-                        <span className="ml-1 text-muted-foreground/80">
-                          (~{(lastBundleBytes / 1024).toFixed(1)} KB)
+                {/* RC info row */}
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <div className="flex items-center gap-1.5 ml-6 cursor-default">
+                        <Info className="h-3 w-3 text-muted-foreground/60 shrink-0" />
+                        <span className="text-[10px]">
+                          {t("workspaceSync.rcInfo")}
+                          {lastBundleBytes !== null && (
+                            <span className="ml-1 text-muted-foreground/80">
+                              (~{(lastBundleBytes / 1024).toFixed(1)} KB)
+                            </span>
+                          )}
                         </span>
-                      )}
-                    </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipPortal>
+                      <TooltipContent
+                        side="left"
+                        className="max-w-[220px] text-left text-[11px]"
+                      >
+                        {t("workspaceSync.rcInfoTooltip")}
+                      </TooltipContent>
+                    </TooltipPortal>
+                  </Tooltip>
+                </TooltipProvider>
+
+                {/* Low-RC warning */}
+                {!!manabarsData && manabarsData.rc.percentageValue < 10 && (
+                  <div className="mx-1 mb-1 flex items-start gap-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 px-2.5 py-2">
+                    <AlertCircle
+                      className="h-3.5 w-3.5 mt-0.5 shrink-0"
+                      color="#ef4444"
+                    />
+                    <p className="text-[10px] text-red-700 dark:text-red-300 leading-relaxed">
+                      {t("workspaceSync.rcLowWarning")}
+                    </p>
                   </div>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent
-                    side="left"
-                    className="max-w-[220px] text-left text-[11px]"
-                  >
-                    {t("workspaceSync.rcInfoTooltip")}
-                  </TooltipContent>
-                </TooltipPortal>
-              </Tooltip>
-            </TooltipProvider>
+                )}
 
-            {/* Low-RC warning */}
-            {!!manabarsData && manabarsData.rc.percentageValue < 10 && (
-              <div className="mx-1 mb-1 flex items-start gap-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 px-2.5 py-2">
-                <AlertCircle
-                  className="h-3.5 w-3.5 mt-0.5 shrink-0"
-                  color="#ef4444"
-                />
-                <p className="text-[10px] text-red-700 dark:text-red-300 leading-relaxed">
-                  {t("workspaceSync.rcLowWarning")}
-                </p>
-              </div>
+                <div className="my-1 border-t border-border/40 mx-1" />
+              </>
             )}
-
-            <div className="my-1 border-t border-border/40 mx-1" />
 
             {showLogoutConfirm ? (
               <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 p-3 space-y-2">

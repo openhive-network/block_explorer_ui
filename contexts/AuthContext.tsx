@@ -7,7 +7,6 @@ import React, {
   useCallback,
   useRef,
 } from "react";
-import { Client } from "@hiveio/dhive";
 import Router from "next/router";
 import { isInAppPath } from "@/utils/SafeUrl";
 import { config } from "@/Config";
@@ -23,8 +22,9 @@ import {
   WORKSPACE_CLOUD_DIFFERS_EVENT,
 } from "@/utils/workspaceSync";
 import { getLayoutStorageKey } from "@/components/dashboard/lib/dashboard.config";
-
-const hiveClient = new Client([config.nodeAddress]);
+import { deploySettings, isLoginMethodEnabled } from "@/utils/deploySettings";
+import { getAccount } from "@/utils/waxClient";
+import { rememberAccount } from "@/utils/rememberedAccounts";
 
 interface AuthContextType {
   username: string | null;
@@ -75,7 +75,7 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
         const nodeTimeout = config.security?.nodeTimeout || 8000;
 
         const account = (await Promise.race([
-          hiveClient.database.getAccounts([user]).then((res) => res[0]),
+          getAccount(user),
           new Promise((_, reject) =>
             setTimeout(() => reject(new Error("NODE_TIMEOUT")), nodeTimeout)
           ),
@@ -89,10 +89,12 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
             const rawMeta = account.posting_json_metadata;
             if (rawMeta) {
               const meta = JSON.parse(rawMeta);
-              const cloudCompressed = meta[getInstanceMetadataKey()];
+              const cloudCompressed = deploySettings.dashboardSync
+                ? meta[getInstanceMetadataKey()]
+                : undefined;
               if (cloudCompressed) {
                 const bundle = await decompressBundle(
-                  await decryptBundle(cloudCompressed)
+                  await decryptBundle(cloudCompressed, user)
                 );
                 if (bundle) {
                   const hasLocalDashboard = !!localStorage.getItem(
@@ -133,6 +135,7 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
               })
             );
             localStorage.setItem(LAST_USERNAME_KEY, user);
+            rememberAccount(user, authMethod);
           }
           return null;
         } else {
@@ -190,7 +193,16 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
       }
       try {
         const { username: user, method: authMethod } = JSON.parse(saved);
-        if (user && user !== usernameRef.current) login(user, authMethod);
+        if (
+          user &&
+          user !== usernameRef.current &&
+          isLoginMethodEnabled(authMethod)
+        )
+          // The cookies are already the other tab's account: if this tab can't
+          // follow, it must not keep acting as the previous one.
+          login(user, authMethod).then((error) => {
+            if (error) clearSessionState();
+          });
       } catch {
         // Malformed entry: leave the current session alone.
       }
@@ -205,6 +217,10 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
 
     const initializeAuth = async () => {
       if (typeof window === "undefined") return;
+      if (!deploySettings.login) {
+        setIsInitializing(false);
+        return;
+      }
       if (
         process.env.NODE_ENV === "development" &&
         process.env.NEXT_PUBLIC_MOCK_USER
@@ -224,7 +240,7 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
       let handledByHivesigner = false;
 
       // 1. Handle Hivesigner Authorization Code redirect
-      if (codeFromUrl && stateFromUrl) {
+      if (codeFromUrl && stateFromUrl && isLoginMethodEnabled("hivesigner")) {
         try {
           const state = JSON.parse(decodeURIComponent(stateFromUrl));
           const savedNonce = sessionStorage.getItem("hs_auth_nonce");
@@ -257,7 +273,11 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
               } catch {
                 window.history.replaceState({}, document.title, returnTo);
               }
-              if (!loginErr) handledByHivesigner = true;
+              // The cookies now belong to data.username, so never fall back to
+              // restoring an older saved account (e.g. the one a switch left):
+              // its workspace would be encrypted under the wrong session.
+              if (loginErr) await logout();
+              handledByHivesigner = true;
             }
           }
         } catch (e) {
@@ -276,7 +296,7 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
           const saved = localStorage.getItem("hivescan_user");
           if (saved) {
             const { username, method } = JSON.parse(saved);
-            await login(username, method);
+            if (isLoginMethodEnabled(method)) await login(username, method);
           }
         } catch (e) {
           console.error("Auth initialization failure", e);
@@ -286,7 +306,7 @@ export const AuthContextProvider: React.FC<{ children: ReactNode }> = ({
       setIsInitializing(false);
     };
     initializeAuth();
-  }, [login]);
+  }, [login, logout]);
 
   return (
     <AuthContext.Provider

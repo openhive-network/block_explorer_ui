@@ -15,12 +15,18 @@ pnpm install
 
 - REACT_APP_API_ADDRESS=https://api.hive.blog
 - REACT_APP_HIVE_BLOG_API_ADDRESS=https://api.hive.blog
+- REACT_APP_EXPLORER_MODE=full - leave it out for the classic explorer (login,
+  dashboard and analytics off); the local e2e tests expect full
 
 **Private: Backend needs these for the secret handshake for hivesigner login**
 
 - NEXT_PUBLIC_HIVESIGNER_CALLBACK = your_url - Registered URL and whitelisted in Hivesigner
 - NEXT_PUBLIC_HIVESIGNER_APP=your_app_name - App name registered in Hivesigner
+- HIVESIGNER_APP=your_app_name - Same app name, read by the server
 - HIVESIGNER_SECRET=some_key - Secret Key for handshakes set in Hivesigner
+
+All four are needed. If any one is missing, the Hivesigner login does not
+appear (Keychain stays available) and the server logs which ones are missing.
 
 **Workspace Sync Encryption (optional but recommended for production)**
 
@@ -121,9 +127,59 @@ docker compose up --detach
 ```
 
 If you wish to change parameters (like API endpoints or port) when using the [Composefile](docker/docker-compose.yml),
-edit the accompanying [.env file](docker/.env)
+edit the accompanying [.env file](docker/.env). It starts the classic explorer;
+set `REACT_APP_EXPLORER_MODE=full` there for the full app.
 
 To stop and delete the container use command `docker compose down`.
+
+## Deploying your own explorer
+
+Optional features are switched with runtime `REACT_APP_*` variables, so one
+image serves every deployment; restart the server after changing them.
+Leave everything blank for the classic explorer; hivescan.info runs the full
+one. Every setting, its values and what it needs or removes is listed in
+[.env.example](.env.example).
+
+**Classic** (default): no login, dashboard, sync, Recent Visits, Tools, account
+Analytics or language switcher, a single home board without tabs and a minimal
+footer. It never contacts haf-stats-api. Communities, proposals, Top Holders and
+CSV exports stay on; each has its own setting to turn it off. No Hivesigner or
+`WORKSPACE_ENCRYPTION_KEY` secrets are needed.
+
+```
+REACT_APP_API_ADDRESS=https://api.hive.blog
+REACT_APP_HIVE_BLOG_API_ADDRESS=https://api.hive.blog
+```
+
+**Full**: everything, including login, the dashboard and the analytics.
+
+```
+REACT_APP_API_ADDRESS=https://api.hive.blog
+REACT_APP_HIVE_BLOG_API_ADDRESS=https://api.hive.blog
+REACT_APP_EXPLORER_MODE=full
+```
+
+| Backend       | Classic      | Full                                            |
+| ------------- | ------------ | ----------------------------------------------- |
+| hafah-api     | needed       | needed                                          |
+| hafbe-api     | needed       | needed                                          |
+| balance-api   | needed       | needed                                          |
+| haf-stats-api | never called | optional; its widgets hide on a node without it |
+
+`REACT_APP_HAF_STATS` overrides that last row in either mode.
+
+Any single setting overrides the preset, e.g. classic with Keychain login only
+(this needs `WORKSPACE_ENCRYPTION_KEY` again, which protects Keychain logins):
+
+```
+REACT_APP_LOGIN=true
+REACT_APP_LOGIN_EXCLUDE=hivesigner
+```
+
+Unknown values are logged as warnings (errors for a list that removes every
+option) on the first request after the server starts; check the logs after
+changing a setting. Every `REACT_APP_*` value is public, since the browser
+reads it from `/__ENV.js`: never put secrets in them.
 
 ## Testing
 
@@ -140,6 +196,14 @@ npm run pw:test:local:webkit
 ```
 
 Running the tests only works locally at this moment.
+
+## Bad-actor list
+
+Accounts flagged as phishing, scam or fraud accounts come from the community
+[Hive Watchmen](https://gitlab.syncad.com/hive/watchmen) list, copied into
+`utils/BadActorList.js` so the explorer makes no outside request for it. To
+pick up a newer list, run `pnpm run update:bad-actors` and commit the result.
+Corrections go to Hive Watchmen, not to this repo.
 
 ## About Wax usage
 

@@ -35,7 +35,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/hybrid-tooltip";
-import { isBadActor } from "@/utils/badActors";
+import { isBadActor, useBadActors } from "@/utils/badActors";
 import ErrorMessage from "../ErrorMessage";
 import { Button } from "../ui/button";
 import { useI18n } from "../../i18n/i18n";
@@ -54,6 +54,7 @@ import StatCard from "@/components/ui/StatCard";
 import WitnessUrlIcon from "@/components/account/WitnessUrlIcon";
 import HiveAvatar from "@/components/ui/HiveAvatar";
 import useMediaQuery from "@/hooks/common/useMediaQuery";
+import { deploySettings } from "@/utils/deploySettings";
 
 interface AccountMainCardProps {
   accountDetails: Explorer.FormattedAccountDetails;
@@ -115,12 +116,35 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
   };
 
   const { manabarsData } = useManabars(accountName, liveDataEnabled);
+  const resourceGauges = [
+    {
+      key: "upvote",
+      label: t("accountMainCard.votingPower"),
+      data: manabarsData?.upvote,
+      barColor: "#00c040",
+      ringColor: "text-green-500",
+    },
+    {
+      key: "downvote",
+      label: t("accountMainCard.downvotePower"),
+      data: manabarsData?.downvote,
+      barColor: "#c01000",
+      ringColor: "text-red-500",
+    },
+    {
+      key: "rc",
+      label: t("accountMainCard.resourceCredits"),
+      data: manabarsData?.rc,
+      barColor: "#cecafa",
+      ringColor: "text-indigo-400",
+    },
+  ];
   const { witnessDetails } = useWitnessDetails(
     accountName,
     accountDetails.is_witness
   );
   const { voteCount: proposalVoteCount, isLoading: isVoteCountLoading } =
-    useProposalVoteCount(accountName);
+    useProposalVoteCount(accountName, deploySettings.proposals);
   const { entries: topHolderEntries } = useAccountTopHolderRank(accountName);
   const coinLabel = (coinType: string) =>
     coinType === "VESTS"
@@ -141,11 +165,13 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
   // Only the dismissal needs state; the flag itself is a pure lookup. The old
   // effect only ever set it true, so a flagged account's warning carried over
   // to the next, clean account.
+  const badActors = useBadActors();
   const [warningDismissed, setWarningDismissed] = useState(false);
   useEffect(() => {
     setWarningDismissed(false);
   }, [accountName]);
-  const showBadActorWarning = isBadActor(accountName) && !warningDismissed;
+  const showBadActorWarning =
+    isBadActor(badActors, accountName) && !warningDismissed;
 
   const handleCloseWarning = () => {
     setWarningDismissed(true);
@@ -363,25 +389,28 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
                       </TooltipProvider>
                     )}
                   </div>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        router.push(`/tools/compare?a=${accountName}`);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-600 transition-colors hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
-                      aria-label={t("compare.entry.tooltip")}
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5" />
-                      <span className="whitespace-nowrap">
-                        {t("compare.entry.button")}
-                      </span>
-                    </button>
-                  </div>
+                  {deploySettings.tools && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          router.push(`/tools/compare?a=${accountName}`);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-600 transition-colors hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
+                        aria-label={t("compare.entry.tooltip")}
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                        <span className="whitespace-nowrap">
+                          {t("compare.entry.button")}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {accountDetails.is_witness &&
+                deploySettings.login &&
                 !isWitnessLoading &&
                 !isWitnessError && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -456,14 +485,16 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
                 )}
                 onClick={openFollowingModal}
               />
-              <StatCard
-                icon={<Building2 size={20} />}
-                label={t("accountMainCard.subscriptions")}
-                value={Number(
-                  accountDetails.subscriptions.length
-                ).toLocaleString(locale)}
-                onClick={openSubscriptionsModal}
-              />
+              {deploySettings.communities && (
+                <StatCard
+                  icon={<Building2 size={20} />}
+                  label={t("accountMainCard.subscriptions")}
+                  value={Number(
+                    accountDetails.subscriptions.length
+                  ).toLocaleString(locale)}
+                  onClick={openSubscriptionsModal}
+                />
+              )}
               <StatCard
                 icon={<PenSquare size={20} />}
                 label={t("accountMainCard.totalPosts")}
@@ -492,23 +523,25 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
                 tooltipContent={<p>{accountDetails.created}</p>}
                 onClick={creationOperation ? openCreationOperation : undefined}
               />
-              <StatCard
-                icon={<Vote size={20} />}
-                label={t("accountMainCard.proposalVotes")}
-                value={
-                  isVoteCountLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    (proposalVoteCount ?? 0).toLocaleString(locale)
-                  )
-                }
-                onClick={
-                  proposalVoteCount && proposalVoteCount > 0
-                    ? () =>
-                        router.push(`/proposals?q=${accountName}&status=all`)
-                    : undefined
-                }
-              />
+              {deploySettings.proposals && (
+                <StatCard
+                  icon={<Vote size={20} />}
+                  label={t("accountMainCard.proposalVotes")}
+                  value={
+                    isVoteCountLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      (proposalVoteCount ?? 0).toLocaleString(locale)
+                    )
+                  }
+                  onClick={
+                    proposalVoteCount && proposalVoteCount > 0
+                      ? () =>
+                          router.push(`/proposals?q=${accountName}&status=all`)
+                      : undefined
+                  }
+                />
+              )}
               {governanceHealthProps && (
                 <StatCard
                   icon={governanceHealthProps.icon}
@@ -523,95 +556,49 @@ const AccountMainCard: React.FC<AccountMainCardProps> = ({
               <h3 className="text-sm font-semibold uppercase text-gray-500 dark:text-gray-400 tracking-wider mb-4">
                 {t("accountMainCard.resourcesHeader")}
               </h3>
-              {!!manabarsData ? (
-                <>
-                  {settings.progressBarType === "linear" ? (
-                    <div className="space-y-4">
-                      <div className="text-center">
-                        <p className="mb-2 text-sm font-medium">
-                          {t("accountMainCard.votingPower")}
-                        </p>
-                        <Progress
-                          value={manabarsData.upvote.percentageValue}
-                          color="#00c040"
-                        />
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          {manabarsData.upvote.current} /{" "}
-                          {manabarsData.upvote.max}
-                        </p>
-                      </div>
-                      <div className="text-center">
-                        <p className="mb-2 text-sm font-medium">
-                          {t("accountMainCard.downvotePower")}
-                        </p>
-                        <Progress
-                          value={manabarsData.downvote.percentageValue}
-                          color="#c01000"
-                        />
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          {manabarsData.downvote.current} /{" "}
-                          {manabarsData.downvote.max}
-                        </p>
-                      </div>
-                      <div className="text-center">
-                        <p className="mb-2 text-sm font-medium">
-                          {t("accountMainCard.resourceCredits")}
-                        </p>
-                        <Progress
-                          value={manabarsData.rc.percentageValue}
-                          color="#cecafa"
-                        />
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                          {manabarsData.rc.current} / {manabarsData.rc.max}
-                        </p>
-                      </div>
+              {/* While the manabars load, the same gauges show empty so nothing below moves. */}
+              {settings.progressBarType === "linear" ? (
+                <div className="space-y-4">
+                  {resourceGauges.map((gauge) => (
+                    <div key={gauge.key} className="text-center">
+                      <p className="mb-2 text-sm font-medium">{gauge.label}</p>
+                      <Progress
+                        value={gauge.data?.percentageValue}
+                        color={gauge.barColor}
+                        pending={!gauge.data}
+                      />
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        {gauge.data ? (
+                          <>
+                            {gauge.data.current} / {gauge.data.max}
+                          </>
+                        ) : (
+                          " "
+                        )}
+                      </p>
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(80px,1fr))] justify-items-center gap-4">
-                      <RadialProgress
-                        size={70}
-                        strokeWidth={6}
-                        percentage={manabarsData.upvote.percentageValue}
-                        label={t("accountMainCard.votingPower")}
-                        color="text-green-500"
-                        tooltipContent={
-                          <p className="text-sm">
-                            {manabarsData?.upvote.current} /{" "}
-                            {manabarsData?.upvote.max}
-                          </p>
-                        }
-                      />
-                      <RadialProgress
-                        size={70}
-                        strokeWidth={6}
-                        percentage={manabarsData.downvote.percentageValue}
-                        label={t("accountMainCard.downvotePower")}
-                        color="text-red-500"
-                        tooltipContent={
-                          <p className="text-sm">
-                            {manabarsData?.downvote.current} /{" "}
-                            {manabarsData?.downvote.max}
-                          </p>
-                        }
-                      />
-                      <RadialProgress
-                        size={70}
-                        strokeWidth={6}
-                        percentage={manabarsData.rc.percentageValue}
-                        label={t("accountMainCard.resourceCredits")}
-                        color="text-indigo-400"
-                        tooltipContent={
-                          <p className="text-sm">
-                            {manabarsData?.rc.current} / {manabarsData?.rc.max}
-                          </p>
-                        }
-                      />
-                    </div>
-                  )}
-                </>
+                  ))}
+                </div>
               ) : (
-                <div className="flex justify-center items-center h-24 w-full">
-                  <Loader2 className="animate-spin h-10 w-10 text-gray-400" />
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(80px,1fr))] justify-items-center gap-4">
+                  {resourceGauges.map((gauge) => (
+                    <RadialProgress
+                      key={gauge.key}
+                      size={70}
+                      strokeWidth={6}
+                      percentage={gauge.data?.percentageValue ?? 0}
+                      pending={!gauge.data}
+                      label={gauge.label}
+                      color={gauge.ringColor}
+                      tooltipContent={
+                        gauge.data && (
+                          <p className="text-sm">
+                            {gauge.data.current} / {gauge.data.max}
+                          </p>
+                        )
+                      }
+                    />
+                  ))}
                 </div>
               )}
             </div>

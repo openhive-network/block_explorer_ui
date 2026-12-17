@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "validate:i18n": "node scripts/validate-i18n.js",
+    "update:bad-actors": "node scripts/update-bad-actors.js",
     "format": "prettier --write .",
     "prepare": "husky",
     "test:unit": "jest",
@@ -23,7 +24,6 @@
     "pw:test:local:experimental:ui": "playwright test --config=playwright.local5000.config.ts --ui"
   },
   "dependencies": {
-    "@hiveio/dhive": "^1.3.6",
     "@hiveio/healthchecker-component": "catalog:hiveio-toolset",
     "@hiveio/wax": "catalog:hiveio-toolset",
     "@radix-ui/react-accordion": "^1.3.1",
@@ -37,14 +37,12 @@
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
-    "@resvg/resvg-wasm": "2.6.2",
     "@tailwindcss/postcss": "catalog:tailwind-toolset",
     "@tanstack/react-query": "catalog:react-toolset",
     "@tanstack/react-query-devtools": "5.104.2",
     "@types/node": "^24",
     "@types/react": "catalog:react-toolset",
     "@types/react-dom": "catalog:react-toolset",
-    "child_process": "^1.0.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.0.0",
     "cookie": "^1.1.1",
@@ -64,7 +62,6 @@
     "next-themes": "^0.2.1",
     "postcss": "^8.4.31",
     "react": "catalog:react-toolset",
-    "react-country-flag": "^3.1.0",
     "react-day-picker": "^8.10.2",
     "react-dom": "catalog:react-toolset",
     "react-error-boundary": "^4.0.11",
@@ -72,7 +69,6 @@
     "react-markdown": "^10.1.0",
     "react-resizable": "^3.0.5",
     "recharts": "^2.9.2",
-    "sharp": "^0.35.5",
     "sonner": "^1.4.3",
     "stable": "^0.1.8",
     "tailwind-merge": "^1.14.0",
@@ -103,7 +99,7 @@
   },
   "pnpm": {
     "overrides": {
-      "sharp": "^0.35.5",
+      "sharp": "-",
       "recharts>react-is": "^19.0.0"
     }
   },

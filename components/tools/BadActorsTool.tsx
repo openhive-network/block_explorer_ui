@@ -1,44 +1,62 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ShieldAlert, ShieldCheck, Search } from "lucide-react";
 import { useI18n } from "@/i18n/i18n";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { trimAccountName } from "@/utils/StringUtils";
-import badActors from "@/utils/BadActorList";
-import { isBadActor } from "@/utils/badActors";
+import { BadActors, isBadActor, useBadActorsState } from "@/utils/badActors";
+
+// Some letters hold thousands of names (u: over 6,000), so a letter shows
+// this many until the user asks for the rest.
+const PAGE = 500;
 
 const fill = (s: string, vars: Record<string, string>) =>
   Object.entries(vars).reduce((acc, [k, v]) => acc.replace(`{${k}}`, v), s);
 
-// Bucket the flagged names by first letter once (module scope — the list is a
-// static import). Non a–z first chars fall into the "#" bucket.
-const ALL = (badActors as string[]).filter(Boolean);
-const GROUPED: Record<string, string[]> = {};
-for (const name of ALL) {
-  const c = name[0].toLowerCase();
-  const key = c >= "a" && c <= "z" ? c : "#";
-  (GROUPED[key] ||= []).push(name);
-}
-for (const key of Object.keys(GROUPED)) GROUPED[key].sort();
-const LETTERS = Object.keys(GROUPED).sort((a, b) =>
-  a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b)
-);
+// Bucket the flagged names by first letter. Non a–z first chars fall into
+// the "#" bucket.
+const groupByLetter = (list: BadActors) => {
+  const grouped: Record<string, string[]> = {};
+  for (const name of list) {
+    const c = name[0];
+    const key = c >= "a" && c <= "z" ? c : "#";
+    (grouped[key] ||= []).push(name);
+  }
+  for (const key of Object.keys(grouped)) grouped[key].sort();
+  const letters = Object.keys(grouped).sort((a, b) =>
+    a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b)
+  );
+  return { grouped, letters };
+};
 
 const BadActorsTool: React.FC = () => {
   const { t, locale } = useI18n();
+  const { list: badActors, failed } = useBadActorsState();
+  const { grouped, letters } = useMemo(
+    () => groupByLetter(badActors ?? new Set<string>()),
+    [badActors]
+  );
   const [lookup, setLookup] = useState("");
-  const [active, setActive] = useState(LETTERS[0] ?? "#");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  // "Show all" removes itself, so move focus to the first name it revealed.
+  useEffect(() => {
+    if (showAll) listRef.current?.querySelectorAll("a")[PAGE]?.focus();
+  }, [showAll]);
+  const active = picked ?? letters[0] ?? "#";
 
   const lookupName = trimAccountName(lookup);
   const verdict =
-    lookupName.length > 0
-      ? isBadActor(lookupName)
+    badActors && lookupName.length > 0
+      ? isBadActor(badActors, lookupName)
         ? "flagged"
         : "clear"
       : null;
 
-  const rows = GROUPED[active] ?? [];
+  const rows = grouped[active] ?? [];
+  const shown = showAll ? rows : rows.slice(0, PAGE);
 
   return (
     <div className="w-full space-y-5">
@@ -98,15 +116,18 @@ const BadActorsTool: React.FC = () => {
         <div className="border-b border-slate-100 px-4 py-3 dark:border-slate-800">
           <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
             {fill(t("tools.badActors.count"), {
-              n: ALL.length.toLocaleString(locale),
+              n: badActors ? badActors.size.toLocaleString(locale) : "…",
             })}
           </span>
           <div className="mt-2 flex flex-wrap gap-1">
-            {LETTERS.map((l) => (
+            {letters.map((l) => (
               <button
                 key={l}
                 type="button"
-                onClick={() => setActive(l)}
+                onClick={() => {
+                  setPicked(l);
+                  setShowAll(false);
+                }}
                 aria-pressed={active === l}
                 className={cn(
                   "h-7 min-w-[28px] rounded-md px-2 text-xs font-bold uppercase transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400",
@@ -123,21 +144,28 @@ const BadActorsTool: React.FC = () => {
 
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pb-2 pt-3">
           <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
-            {fill(t("tools.badActors.inLetter"), {
-              n: rows.length.toLocaleString(locale),
-              letter: active.toUpperCase(),
-            })}
+            {badActors &&
+              fill(t("tools.badActors.inLetter"), {
+                n: rows.length.toLocaleString(locale),
+                letter: active.toUpperCase(),
+              })}
           </span>
           {/* Stated once for the whole list — every entry below carries it. */}
           <span className="text-[11px] text-rose-600/80 dark:text-rose-400/80">
             {t("tools.badActors.warning")}
           </span>
         </div>
-        <ul className="flex flex-wrap gap-2 px-4 pb-4">
-          {rows.map((name) => (
+        {failed && (
+          <p className="px-4 pb-4 text-sm text-rose-600 dark:text-rose-400">
+            {t("tools.badActors.unavailable")}
+          </p>
+        )}
+        <ul ref={listRef} className="flex flex-wrap gap-2 px-4 pb-4">
+          {shown.map((name) => (
             <li key={name}>
               <Link
                 href={`/@${name}`}
+                prefetch={false}
                 className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
               >
                 @{name}
@@ -145,6 +173,19 @@ const BadActorsTool: React.FC = () => {
             </li>
           ))}
         </ul>
+        {shown.length < rows.length && (
+          <div className="px-4 pb-4">
+            <button
+              type="button"
+              onClick={() => setShowAll(true)}
+              className="rounded-md px-2 py-1 text-xs font-semibold text-indigo-600 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-400 dark:text-indigo-400 dark:hover:bg-slate-800"
+            >
+              {fill(t("tools.badActors.showAll"), {
+                n: rows.length.toLocaleString(locale),
+              })}
+            </button>
+          </div>
+        )}
 
         <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
           {t("tools.badActors.source")}

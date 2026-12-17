@@ -1,4 +1,11 @@
-import { ArrowLeftRight, ShieldAlert, Download } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ShieldAlert,
+  Calculator,
+  Download,
+  Gauge,
+  ListChecks,
+} from "lucide-react";
 
 export interface ToolDef {
   key: string;
@@ -20,10 +27,31 @@ export const TOOLS: ToolDef[] = [
     enabled: true,
   },
   {
+    key: "bulk-lookup",
+    route: "/tools/bulk-lookup",
+    labelKey: "tools.tabs.bulkLookup",
+    icon: ListChecks,
+    enabled: true,
+  },
+  {
     key: "bad-actors",
     route: "/tools/bad-actors",
     labelKey: "tools.tabs.badActors",
     icon: ShieldAlert,
+    enabled: true,
+  },
+  {
+    key: "converter",
+    route: "/tools/converter",
+    labelKey: "tools.tabs.converter",
+    icon: Calculator,
+    enabled: true,
+  },
+  {
+    key: "voting-power",
+    route: "/tools/voting-power",
+    labelKey: "tools.tabs.votingPower",
+    icon: Gauge,
     enabled: true,
   },
   {

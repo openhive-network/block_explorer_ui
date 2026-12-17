@@ -2,7 +2,6 @@ stages:
   - build
   - test
   - test-report-aggregate
-  - deploy
   - publish
   - cleanup
 
@@ -52,7 +51,7 @@ include:
     file: "/templates/npm_projects.gitlab-ci.yml"
 
 default:
-  tags: [public-runner-docker]
+  tags: [public-runner-docker, $RUNNER_TRUST]
   hooks:
     pre_get_sources_script:
       # Clean corrupt git state left by cancelled pipelines (see GitLab #296638, #4600)
@@ -175,6 +174,7 @@ find_cached_image:
       dotenv: docker-build.env
   tags:
     - public-runner-docker
+    - $RUNNER_TRUST
 
 docker-build:
   extends: .docker_image_builder_job_template
@@ -280,6 +280,7 @@ docker-build:
       dotenv: docker-build.env
   tags:
     - public-runner-docker
+    - $RUNNER_TRUST
 
 .node-job:
   extends: .job-defaults
@@ -290,8 +291,9 @@ docker-build:
   script:
     - |
       echo -e "\e[0Ksection_start:$(date +%s):deps[collapsed=true]\r\e[0KInstalling dependencies..."
-      # node-test-tools ships pnpm; the Playwright image gets it through corepack
-      command -v pnpm >/dev/null || corepack enable
+      # node-test-tools ships pnpm. The Playwright image has neither pnpm nor (since Node 25)
+      # corepack, so install the pnpm pinned in package.json's packageManager with npm.
+      command -v pnpm >/dev/null || npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
       pnpm config set store-dir .pnpm-store
       git submodule status --recursive  # which ccc catalog this job installs against
       export HUSKY=0
@@ -309,6 +311,7 @@ docker-build:
     expire_in: 1 week
   tags:
     - public-runner-docker
+    - $RUNNER_TRUST
 
 lint:
   extends: .node-job
@@ -340,6 +343,25 @@ lint:
       - "npm-validate-i18n.log"
       - pnpm-lock.catalog-refreshed.yaml
 
+# Includes tests/unit/imageSafety.test.ts, which stops the image optimizer coming back (#835).
+unit-tests:
+  extends: .node-job
+  needs:
+    - job: detect_changes
+      optional: true
+  rules:
+    - if: $DOCS_ONLY == "true"
+      when: never
+    - when: on_success
+  script:
+    - !reference [.node-job, script]
+    - |
+      set -o pipefail
+      pnpm run test:unit --ci 2>&1 | tee jest.log
+  artifacts:
+    paths:
+      - jest.log
+
 startup-test:
   extends: .docker_image_builder_job_template
   stage: test
@@ -369,10 +391,12 @@ startup-test:
     - |
       echo -e "\e[0Ksection_start:$(date +%s):startup[collapsed=true]\r\e[0KStarting the test environment..."
 
+      # Full app unless a CI variable EXPLORER_MODE says otherwise (blank = classic).
       timeout -s INT -k 10 600 scripts/run_instance.sh \
         --image="$IMAGE_NAME" \
         --api-endpoint="$API_ENDPOINT" \
         --hive-blog-api-endpoint="$HIVE_BLOG_API_ENDPOINT" \
+        --explorer-mode="${EXPLORER_MODE:-full}" \
         --port="$PORT" \
         --name="$CONTAINER_NAME" \
         --detach
@@ -396,6 +420,7 @@ startup-test:
       - "$CONTAINER_NAME.log"
   tags:
     - public-runner-docker
+    - $RUNNER_TRUST
 
 .e2e_tests_template:
   extends: .node-job
@@ -439,6 +464,8 @@ e2e-tests:
       variables:
         REACT_APP_API_ADDRESS: https://api.hive.blog
         REACT_APP_HIVE_BLOG_API_ADDRESS: https://api.hive.blog
+        # The e2e tests cover the whole app; blank would mean classic.
+        REACT_APP_EXPLORER_MODE: full
   variables:
     PORT: 5000
     BLOCK_EXPLORER_URL: http://block-explorer:$PORT
@@ -467,107 +494,6 @@ e2e-report-aggregate:
       when: never
     - when: always
 
-.deploy:
-  extends: .job-defaults
-  stage: deploy
-  needs:
-    - job: docker-build
-      optional: true
-    - job: find_cached_image
-      optional: true
-    - job: startup-test
-  variables:
-    GIT_CLONE_PATH: ""
-  before_script:
-    - |
-      echo -e "\e[0Ksection_start:$(date +%s):login[collapsed=true]\r\e[0KLogging to Docker registry..."
-      docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $CI_REGISTRY
-      echo -e "\e[0Ksection_end:$(date +%s):login\r\e[0K"
-  script:
-    - |
-      scripts/run_instance.sh \
-        --image="$IMAGE_NAME" \
-        --api-endpoint="$API_ENDPOINT" \
-        --hive-blog-api-endpoint="$HIVE_BLOG_API_ENDPOINT" \
-        --port="$PORT" \
-        --name="$CONTAINER_NAME" \
-        --detach
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      when: manual
-      allow_failure: true
-  tags:
-    - hs-bexplorer
-
-staging:deploy:
-  extends: .deploy
-  variables:
-    PORT: 5000
-    API_ENDPOINT: https://api.hive.blog
-    HIVE_BLOG_API_ENDPOINT: https://api.hive.blog
-    CONTAINER_NAME: block-explorer-ui
-  environment:
-    name: staging
-    action: start
-    on_stop: staging:stop
-  rules:
-    - if: $CI_COMMIT_BRANCH == "master"
-      when: manual
-      allow_failure: true
-
-test:deploy:
-  extends: .deploy
-  variables:
-    PORT: 5001
-    API_ENDPOINT: https://api.hive.blog
-    HIVE_BLOG_API_ENDPOINT: https://api.hive.blog
-    CONTAINER_NAME: block-explorer-ui-2
-  environment:
-    name: test
-    action: start
-    on_stop: test:stop
-
-.stop:
-  extends: .job-defaults
-  stage: deploy
-  variables:
-    GIT_STRATEGY: none
-    GIT_CLONE_PATH: ""
-  script:
-    - docker ps -q --filter "name=$CONTAINER_NAME" | grep -q . && docker stop $CONTAINER_NAME
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      when: manual
-      allow_failure: true
-  tags:
-    - hs-bexplorer
-
-staging:stop:
-  extends: .stop
-  needs:
-    - staging:deploy
-  variables:
-    CONTAINER_NAME: block-explorer-ui
-    GIT_STRATEGY: none
-  environment:
-    name: staging
-    action: stop
-  rules:
-    - if: $CI_COMMIT_BRANCH == "master"
-      when: manual
-      allow_failure: true
-
-test:stop:
-  extends: .stop
-  needs:
-    - test:deploy
-  variables:
-    CONTAINER_NAME: block-explorer-ui-2
-    GIT_STRATEGY: none
-  environment:
-    name: test
-    action: stop
-
 # Publish to registry.hive.blog - pull/retag/push only, no rebuild
 publish_images:
   extends: .docker_publish_job_template
@@ -578,6 +504,7 @@ publish_images:
     PUBLISH_IMAGES: "block_explorer_ui explorer-subdirectory"
   tags:
     - public-runner-docker
+    - $RUNNER_TRUST
 
 buildkit_cache_cleanup:
   stage: cleanup

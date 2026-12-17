@@ -1,4 +1,5 @@
 import Hive from "@/types/Hive";
+import type { BalanceType } from "@/hooks/api/common/useTopHolders";
 import { config } from "@/Config";
 import Explorer from "@/types/Explorer";
 import {
@@ -11,8 +12,11 @@ import {
   FindAccountsResponse,
 } from "@hiveio/wax";
 import { extendedRest } from "@/types/Rest";
+import type { BulkProfile } from "@/utils/bulkAccounts";
 import { createPathFilterString } from "@/lib/utils";
+import { isHafAppEnabled } from "@/utils/deploySettings";
 import {
+  AppDisabledError,
   classifyEndpointError,
   EndpointUnsupportedError,
   isNaiAmount,
@@ -33,6 +37,14 @@ export type ExplorerNodeApi = {
     >;
     find_limit_orders: TWaxApiRequest<
       { account: string },
+      { orders: Hive.OpenOrder[] }
+    >;
+    list_limit_orders: TWaxApiRequest<
+      {
+        start: [Hive.OpenOrder["sell_price"], number];
+        limit: number;
+        order: "by_price";
+      },
       { orders: Hive.OpenOrder[] }
     >;
     find_hbd_conversion_requests: TWaxApiRequest<
@@ -138,12 +150,17 @@ export type ExplorerNodeApi = {
       { account: string; limit: number; last_id?: number },
       Hive.AccountNotification[]
     >;
+    get_profiles: TWaxApiRequest<
+      { accounts: string[]; observer?: string },
+      BulkProfile[]
+    >;
   };
   market_history_api: {
     get_market_history: TWaxApiRequest<
       { bucket_seconds: number; start: string | undefined; end: string },
       Hive.MarketHistory[]
     >;
+    get_ticker: TWaxApiRequest<{}, Hive.MarketTicker>;
   };
 };
 
@@ -198,6 +215,15 @@ class FetchingService {
     );
   }
 
+  // Every haf-stats-api call goes through here, so a deployment with it off
+  // never contacts it, even from code that skips the node-support gate.
+  private get hafStatsApi() {
+    if (!isHafAppEnabled("haf-stats-api")) {
+      throw new AppDisabledError("haf-stats-api");
+    }
+    return this.extendedHiveChain!.restApi["haf-stats-api"];
+  }
+
   // Wrap a REST call so a definitive missing-endpoint 404 surfaces as a typed
   // EndpointUnsupportedError (reported to nodeSupportStore -> graceful widget
   // fallback). Transient failures pass through unchanged.
@@ -214,6 +240,14 @@ class FetchingService {
 
   async getHeadBlockNum(): Promise<number> {
     return await this.extendedHiveChain!.restApi["hafah-api"].headblock();
+  }
+
+  // Older hafbe nodes lack this route; the error is typed so callers can hide
+  // what depends on it instead of failing.
+  async getHardforks(): Promise<Hive.Hardfork[]> {
+    return this.withNodeSupport("hafbe-api:hardforks", () =>
+      this.extendedHiveChain!.restApi["hafbe-api"].hardforks()
+    );
   }
 
   async getHafbeLastSyncedBlock(): Promise<number> {
@@ -325,6 +359,20 @@ class FetchingService {
     const { orders } =
       await this.extendedHiveChain!.api.database_api.find_limit_orders({
         account: accountName,
+      });
+    return orders;
+  }
+
+  // One side of the internal market, best price first (see utils/orderBook).
+  async getOrderBookSide(
+    start: Hive.OpenOrder["sell_price"],
+    limit: number
+  ): Promise<Hive.OpenOrder[]> {
+    const { orders } =
+      await this.extendedHiveChain!.api.database_api.list_limit_orders({
+        start: [start, 0],
+        limit,
+        order: "by_price",
       });
     return orders;
   }
@@ -458,6 +506,14 @@ class FetchingService {
     );
   }
 
+  // Hivemind's reputation and last activity for many accounts in one request.
+  // It fails the whole request if any name has no hivemind account.
+  async getProfiles(accounts: string[]): Promise<BulkProfile[]> {
+    return await this.extendedHiveChain!.api.bridge.get_profiles({
+      accounts,
+    });
+  }
+
   async getAccounts(accounts: string[]): Promise<FindAccountsResponse[]> {
     return await this.extendedHiveChain!.api.condenser_api.get_accounts([
       accounts,
@@ -498,14 +554,6 @@ class FetchingService {
     return await this.extendedHiveChain!.restApi["balance-api"].rcDelegations({
       accountName,
     });
-  }
-
-  async getBlockByTime(date: Date): Promise<number> {
-    return await this.extendedHiveChain!.restApi["hafah-api"].blockNumberByDate(
-      {
-        date: date.toISOString(),
-      }
-    );
   }
 
   async getOperationKeys(operationTypeId: number): Promise<string[][]> {
@@ -723,20 +771,31 @@ class FetchingService {
     });
   }
 
-  async getManabars(
-    accountName: string,
-    hiveChain: IHiveChainInterface
-  ): Promise<Hive.Manabars | null> {
+  // calculateCurrentManabarValueForAccount queries the node itself, so it runs
+  // on the chain that carries the configured node. The context's base chain
+  // keeps wax's default endpoint: setting endpointUrl on an extended copy only
+  // reaches its direct parent.
+  // The account's upvote manabar now, regenerated to the head block; its
+  // current value is VESTS with 6 implied decimals. Throws for an unknown account.
+  async getUpvoteManabar(accountName: string) {
+    return await this.extendedHiveChain!.calculateCurrentManabarValueForAccount(
+      accountName,
+      0
+    );
+  }
+
+  async getManabars(accountName: string): Promise<Hive.Manabars | null> {
     try {
-      const upvotePromise = hiveChain.calculateCurrentManabarValueForAccount(
+      const chain = this.extendedHiveChain!;
+      const upvotePromise = chain.calculateCurrentManabarValueForAccount(
         accountName,
         0
       );
-      const downvotePromise = hiveChain.calculateCurrentManabarValueForAccount(
+      const downvotePromise = chain.calculateCurrentManabarValueForAccount(
         accountName,
         1
       );
-      const rcPromise = hiveChain.calculateCurrentManabarValueForAccount(
+      const rcPromise = chain.calculateCurrentManabarValueForAccount(
         accountName,
         2
       );
@@ -790,6 +849,11 @@ class FetchingService {
       "from-block": fromBlock,
       "to-block": toBlock,
     });
+  }
+
+  // Latest trade and best bid/ask on the internal HIVE/HBD market.
+  async getMarketTicker(): Promise<Hive.MarketTicker> {
+    return await this.extendedHiveChain!.api.market_history_api.get_ticker({});
   }
 
   async getMarketHistory(
@@ -913,6 +977,37 @@ class FetchingService {
     );
   }
 
+  // The 1.28.8 release serves an older contract (`debt_ratio_pct`, no
+  // `hive_supply`) whose ratio is wrong; treat it as unsupported.
+  async getHbdStatus(
+    granularity: "daily" | "weekly" | "monthly" | "yearly",
+    direction: "asc" | "desc",
+    fromBlock?: Date | number | undefined,
+    toBlock?: Date | number | undefined
+  ): Promise<Hive.HbdStatusResponse[]> {
+    return this.withNodeSupport("hafbe-api:hbd-status", async () => {
+      const rows = await this.extendedHiveChain!.restApi["hafbe-api"].hbdStatus(
+        {
+          granularity,
+          direction,
+          "from-block": fromBlock,
+          "to-block": toBlock,
+        }
+      );
+      const sample = rows?.[0];
+      if (
+        sample &&
+        (sample.hive_supply === undefined ||
+          sample.debt_ratio_gross_pct === undefined)
+      ) {
+        throw new EndpointUnsupportedError("hafbe-api:hbd-status", {
+          transient: false,
+        });
+      }
+      return rows;
+    });
+  }
+
   async getAccountFollowCount(
     account: string
   ): Promise<Hive.AccountFollowCount> {
@@ -1017,6 +1112,22 @@ class FetchingService {
     return Array.isArray(response) ? response : [];
   }
 
+  // Cumulative HBD paid to each proposal, in milli-HBD, from hafbe's
+  // /proposals (the node's list_proposals has no such field).
+  async getProposalsPaidAmounts(): Promise<Record<number, string>> {
+    const paid: Record<number, string> = {};
+    for (let page = 1, totalPages = 1; page <= totalPages; page++) {
+      const response = await this.extendedHiveChain!.restApi[
+        "hafbe-api"
+      ].proposals({ status: "all", page, "page-size": 1000 });
+      response.proposals.forEach((p) => {
+        paid[p.proposal_id] = p.paid_amount;
+      });
+      totalPages = response.total_pages;
+    }
+    return paid;
+  }
+
   async getProposal(proposalId: number[]): Promise<Hive.Proposal[]> {
     return await this.extendedHiveChain!.api.condenser_api.find_proposals([
       proposalId,
@@ -1044,7 +1155,7 @@ class FetchingService {
   }
   async getTopHolders(
     coinType: "HIVE" | "HBD" | "VESTS",
-    balanceType: "balance" | "savings_balance",
+    balanceType: BalanceType,
     page: number,
     minBalance?: number,
     maxBalance?: number,
@@ -1204,7 +1315,7 @@ class FetchingService {
       operation_types: operationTypes?.trim(),
     };
     return this.withNodeSupport("haf-stats-api:daily-active-users", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].dailyActiveUsers(params)
+      this.hafStatsApi.dailyActiveUsers(params)
     );
   }
 
@@ -1214,7 +1325,7 @@ class FetchingService {
     granularity?: "day" | "week" | "month"
   ): Promise<Hive.NetworkVoteStatsResponse[]> {
     return this.withNodeSupport("haf-stats-api:vote-stats", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkVoteStats({
+      this.hafStatsApi.networkVoteStats({
         from_date: from,
         to_date: to,
         granularity,
@@ -1226,16 +1337,14 @@ class FetchingService {
     Hive.NetworkHpDistributionResponse[]
   > {
     return this.withNodeSupport("haf-stats-api:hp-distribution", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkHpDistribution({})
+      this.hafStatsApi.networkHpDistribution({})
     );
   }
 
   async getGovernanceInfluenceConcentration(): Promise<
     Hive.GovernanceInfluenceConcentrationResponse[]
   > {
-    return await this.extendedHiveChain!.restApi[
-      "haf-stats-api"
-    ].governanceInfluenceConcentration({});
+    return await this.hafStatsApi.governanceInfluenceConcentration({});
   }
 
   async getNetworkRcUtilization(
@@ -1244,7 +1353,7 @@ class FetchingService {
     granularity?: "day" | "week" | "month"
   ): Promise<Hive.NetworkRcUtilizationResponse[]> {
     return this.withNodeSupport("haf-stats-api:rc-utilization", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkRcUtilization({
+      this.hafStatsApi.networkRcUtilization({
         from_date: from,
         to_date: to,
         granularity,
@@ -1258,7 +1367,7 @@ class FetchingService {
     granularity?: "day" | "week" | "month"
   ): Promise<Hive.NetworkContentVolumeResponse[]> {
     return this.withNodeSupport("haf-stats-api:content-volume", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkContentVolume({
+      this.hafStatsApi.networkContentVolume({
         from_date: from,
         to_date: to,
         granularity,
@@ -1272,7 +1381,7 @@ class FetchingService {
     granularity?: "day" | "week" | "month"
   ): Promise<Hive.NetworkEngagementResponse[]> {
     return this.withNodeSupport("haf-stats-api:engagement", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkEngagement({
+      this.hafStatsApi.networkEngagement({
         from_date: from,
         to_date: to,
         granularity,
@@ -1285,7 +1394,7 @@ class FetchingService {
     to?: Date | number
   ): Promise<Hive.AccountFunnelResponse[]> {
     return this.withNodeSupport("haf-stats-api:account-funnel", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountFunnel({
+      this.hafStatsApi.accountFunnel({
         from_date: from,
         to_date: to,
       })
@@ -1297,7 +1406,7 @@ class FetchingService {
     to?: string | Date | number
   ): Promise<Hive.NetworkAuthorRetentionResponse[]> {
     return this.withNodeSupport("haf-stats-api:author-retention", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkAuthorRetention({
+      this.hafStatsApi.networkAuthorRetention({
         from_date: from,
         to_date: to,
       })
@@ -1308,9 +1417,7 @@ class FetchingService {
     params: Hive.NetworkTopCustomJsonParams
   ): Promise<Hive.NetworkTopCustomJsonRow[]> {
     return this.withNodeSupport("haf-stats-api:top-custom-json", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkTopCustomJson(
-        params
-      )
+      this.hafStatsApi.networkTopCustomJson(params)
     );
   }
 
@@ -1318,15 +1425,13 @@ class FetchingService {
     params: Hive.NetworkCustomJsonUsageParams
   ): Promise<Hive.NetworkCustomJsonUsageRow[]> {
     return this.withNodeSupport("haf-stats-api:custom-json-usage", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].networkCustomJsonUsage(
-        params
-      )
+      this.hafStatsApi.networkCustomJsonUsage(params)
     );
   }
 
   async getCustomJsonAppRegistry(): Promise<Hive.CustomJsonAppRegistryRow[]> {
     return this.withNodeSupport("haf-stats-api:custom-json-registry", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].customJsonAppRegistry({})
+      this.hafStatsApi.customJsonAppRegistry({})
     );
   }
 
@@ -1337,7 +1442,7 @@ class FetchingService {
     granularity?: "day" | "week" | "month"
   ): Promise<Hive.AccountContentStatsResponse[]> {
     return this.withNodeSupport("haf-stats-api:content-stats", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountContentStats({
+      this.hafStatsApi.accountContentStats({
         accountName,
         from_date: from,
         to_date: to,
@@ -1353,7 +1458,7 @@ class FetchingService {
     limitCount?: number
   ): Promise<Hive.TopAccountsResponse[]> {
     return this.withNodeSupport("haf-stats-api:top-accounts", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].topAccounts({
+      this.hafStatsApi.topAccounts({
         metric,
         from_date: fromDate,
         to_date: toDate,
@@ -1366,9 +1471,7 @@ class FetchingService {
     params: Hive.WitnessMissedBlocksParams
   ): Promise<Hive.WitnessMissedBlocksResponse[]> {
     return this.withNodeSupport("haf-stats-api:witness-missed-blocks", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].witnessMissedBlocks(
-        params
-      )
+      this.hafStatsApi.witnessMissedBlocks(params)
     );
   }
 
@@ -1378,7 +1481,7 @@ class FetchingService {
     toDate?: string | Date | number
   ): Promise<Hive.AccountDappFootprintResponse> {
     return this.withNodeSupport("haf-stats-api:dapp-footprint", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountDappFootprint({
+      this.hafStatsApi.accountDappFootprint({
         account,
         from_date: fromDate,
         to_date: toDate,
@@ -1394,7 +1497,7 @@ class FetchingService {
     typeFilter?: Hive.AccountInteractionType
   ): Promise<Hive.AccountInteractionRow[]> {
     return this.withNodeSupport("haf-stats-api:account-interactions", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountInteractions({
+      this.hafStatsApi.accountInteractions({
         account,
         from_date: fromDate,
         to_date: toDate,
@@ -1410,13 +1513,11 @@ class FetchingService {
     toDate?: string | Date | number
   ): Promise<Hive.AccountCommunityActivityRow[]> {
     return this.withNodeSupport("haf-stats-api:community-activity", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountCommunityActivity(
-        {
-          account,
-          from_date: fromDate,
-          to_date: toDate,
-        }
-      )
+      this.hafStatsApi.accountCommunityActivity({
+        account,
+        from_date: fromDate,
+        to_date: toDate,
+      })
     );
   }
 
@@ -1427,7 +1528,7 @@ class FetchingService {
     groupBy: "op_type" | "app" = "op_type"
   ): Promise<Hive.AccountRcFootprintRow[]> {
     return this.withNodeSupport("haf-stats-api:rc-footprint", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountRcFootprint({
+      this.hafStatsApi.accountRcFootprint({
         account,
         from_date: fromDate,
         to_date: toDate,
@@ -1447,9 +1548,7 @@ class FetchingService {
       beforeSeq?: number;
     }
   ): Promise<Hive.AccountRcFootprintTimelineRow[]> {
-    return await this.extendedHiveChain!.restApi[
-      "haf-stats-api"
-    ].accountRcFootprintTimeline({
+    return await this.hafStatsApi.accountRcFootprintTimeline({
       account,
       from_date: params.fromDate,
       to_date: params.toDate,
@@ -1467,7 +1566,7 @@ class FetchingService {
     granularity: "day" | "week" | "month" = "month"
   ): Promise<Hive.FinancialSummaryRow[]> {
     return this.withNodeSupport("haf-stats-api:financial-summary", () =>
-      this.extendedHiveChain!.restApi["haf-stats-api"].accountFinancialSummary({
+      this.hafStatsApi.accountFinancialSummary({
         account,
         from_date: fromDate,
         to_date: toDate,

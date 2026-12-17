@@ -150,6 +150,32 @@ namespace Hive {
     version!: string;
     missed_blocks!: number;
     hbd_interest_rate!: number;
+    // Absent from nodes running a hafbe older than haf_block_explorer#203,
+    // null until that node's first refresh.
+    votes_change_breakdown?: WitnessVotesChangeBreakdown | null;
+  }
+
+  // VESTS amounts are strings, like `vests`.
+  export class WitnessVotesChangeWindow {
+    total!: string;
+    // Voters whose events moved the witness's votes, not a voter count change.
+    voters!: number;
+    rank_start!: number;
+    votes_cast!: string;
+    votes_removed!: string;
+    power_down!: string;
+    power_up!: string;
+    producer_reward!: string;
+    claimed_reward!: string;
+    proxy!: string;
+    expired!: string;
+    declined!: string;
+  }
+
+  export class WitnessVotesChangeBreakdown {
+    as_of_block!: number;
+    today!: WitnessVotesChangeWindow;
+    "7d"!: WitnessVotesChangeWindow;
   }
 
   export class WitnessesResponse {
@@ -358,9 +384,20 @@ namespace Hive {
     "voter-name"!: string | undefined;
   }
 
+  // What a votes-history row did, from its source operation (hafbe #214);
+  // absent on nodes that predate it, null when the operation isn't found.
+  export type WitnessVoteCause =
+    | "votes_cast"
+    | "votes_removed"
+    | "proxy"
+    | "expired"
+    | "declined";
+
   export class WitnessVotesHistory {
     voter_name!: string;
     approve!: boolean;
+    cause?: WitnessVoteCause | null;
+    proxy_name?: string | null;
     vests!: number;
     account_vests!: number;
     proxied_vests!: number;
@@ -385,6 +422,10 @@ namespace Hive {
   export class ProposalVoteHistoryEntry {
     voter_name!: string;
     approve!: boolean;
+    voter_vests!: string;
+    direct_vests!: string;
+    proxied_vests!: string;
+    proxy!: string;
     timestamp!: string;
   }
 
@@ -425,6 +466,19 @@ namespace Hive {
     voters_num!: number;
     paid_amount!: string;
     status!: string;
+  }
+
+  export class GetProposalsParams {
+    status?: ProposalVoteStatus;
+    page?: number;
+    "page-size"?: number;
+  }
+
+  // hafbe-api /proposals: the node's list plus voters_num and paid_amount.
+  export class ProposalsResponse {
+    total_proposals!: number;
+    total_pages!: number;
+    proposals!: ProposalVoteProposal[];
   }
 
   export class ProposalVoteEntry {
@@ -499,10 +553,6 @@ namespace Hive {
     op_type_id!: number;
     operation_name!: string;
     is_virtual!: boolean;
-  }
-
-  export class GetBlockByTimeParams {
-    date!: string;
   }
 
   export class GetOperationKeysParams {
@@ -758,6 +808,16 @@ namespace Hive {
   export class PriceFeed {
     base!: Supply;
     quote!: Supply;
+  }
+
+  // market_history_api.get_ticker; prices are HBD per HIVE.
+  export class MarketTicker {
+    latest!: string;
+    lowest_ask!: string;
+    highest_bid!: string;
+    percent_change!: string;
+    hive_volume!: Supply;
+    hbd_volume!: Supply;
   }
 
   export class OpenOrder {
@@ -1241,6 +1301,24 @@ namespace Hive {
     "to-block"?: number | Date;
   }
 
+  export class HbdStatusParams {
+    granularity!: string;
+    direction!: Hive.Direction;
+    "from-block"?: number | Date;
+    "to-block"?: number | Date;
+  }
+
+  // One row per period, sampled at `period` (the period boundary; the last row
+  // is the current state). Supplies are in milli-HBD / milli-HIVE strings.
+  export class HbdStatusResponse {
+    period!: string;
+    hbd_supply!: string;
+    hive_supply!: string;
+    virtual_supply!: string;
+    debt_ratio_gross_pct!: number;
+    hbd_interest_rate!: number;
+  }
+
   export class DailyActiveUsersParams {
     from_date?: Date | number | undefined;
     to_date?: Date | number | undefined;
@@ -1413,6 +1491,14 @@ namespace Hive {
     rank!: number;
     account!: string;
     value!: string;
+  }
+
+  // One protocol upgrade: the block it activated at and that block's time (UTC,
+  // no zone suffix).
+  export class Hardfork {
+    hardfork_num!: number;
+    block_num!: number;
+    timestamp!: string;
   }
 
   export class TotalValueLocked {

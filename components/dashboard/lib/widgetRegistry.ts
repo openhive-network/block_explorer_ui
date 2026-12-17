@@ -26,6 +26,7 @@ import TopHoldersWidget from "@/components/dashboard/widgets/data/TopHoldersWidg
 import MarkdownWidget from "@/components/dashboard/widgets/layout/MarkdownWidget";
 import LiveInfoWidget from "@/components/dashboard/widgets/data/LiveInfoWidget";
 import MarketDataWidget from "@/components/dashboard/widgets/data/MarketDataWidget";
+import OrderBookWidget from "@/components/dashboard/widgets/data/OrderBookWidget";
 import SearchesSection from "@/components/home/SearchesSection";
 import TopCommunitiesCard from "@/components/home/TopCommunitiesCard";
 import TopWitnessesCard from "@/components/home/TopWitnessesCard";
@@ -34,6 +35,7 @@ import WitnessMissedBlocksCard from "@/components/home/WitnessMissedBlocksCard";
 import TransactionStatisticsCard from "@/components/home/TransactionStatisticsCard";
 import TransferVolumeCard from "@/components/home/TransferVolumeCard";
 import TotalValueLockedCard from "@/components/home/TotalValueLockedCard";
+import HbdHealthCard from "@/components/home/HbdHealthCard";
 import NetworkHpDistributionCard from "@/components/home/NetworkHpDistributionCard";
 import NetworkGrowthCard from "@/components/home/NetworkGrowthCard";
 import HpMomentumCard from "@/components/home/HpMomentumCard";
@@ -194,6 +196,15 @@ export const WIDGET_REGISTRY: Record<string, WidgetConfig> = {
       headBlockCardData: data.dynamicGlobalQueryData,
     }),
   },
+  "order-book": {
+    id: "order-book",
+    name: "widgets.orderBookName",
+    category: "chain" as const,
+    component: OrderBookWidget,
+    defaultLayout: WIDGET_LAYOUT_DEFAULTS["order-book"],
+    allowMultiple: false,
+    dynamicHeight: true,
+  },
   "last-blocks": {
     id: "last-blocks",
     name: "widgets.lastBlocksName",
@@ -269,6 +280,14 @@ export const WIDGET_REGISTRY: Record<string, WidgetConfig> = {
     category: "reports" as const,
     component: TotalValueLockedCard,
     defaultLayout: WIDGET_LAYOUT_DEFAULTS["tvl"],
+    dynamicHeight: true,
+  },
+  "hbd-health": {
+    id: "hbd-health",
+    name: "widgets.hbdHealthName",
+    category: "reports" as const,
+    component: HbdHealthCard,
+    defaultLayout: WIDGET_LAYOUT_DEFAULTS["hbd-health"],
     dynamicHeight: true,
   },
   "network-hp-distribution": {

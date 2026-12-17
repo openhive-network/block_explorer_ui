@@ -26,13 +26,35 @@ import DataCountMessage from "@/components/DataCountMessage";
 import DataExport from "@/components/DataExport";
 import { Card } from "@/components/ui/card";
 import useWitnessVoteChain from "@/hooks/api/common/useWitnessVoteChain";
+import useRecentMissedBlocks from "@/hooks/api/common/useRecentMissedBlocks";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSettings } from "@/contexts/SettingsContext";
 import VoterFilterBanner from "@/components/Witnesses/VoterFilterBanner";
 import useCompareSelection from "@/hooks/common/useCompareSelection";
 import CompareSelectionBar from "@/components/compare/CompareSelectionBar";
 import WitnessesTable, {
   SORT_KEY_BY_CELL,
+  MISSED_SORT_FIELDS,
+  CHANGE_SORT_FIELDS,
 } from "@/components/Witnesses/WitnessesTable";
+import {
+  LOSS_CAUSES,
+  VOTES_CHANGE_SELECTIONS,
+  VotesChangeSelection,
+  VotesChangeWindowKey,
+  causeLabelKey,
+  getVotesChange,
+  hasVotesChangeBreakdown,
+  splitVestsSign,
+  votesChangeExportColumns,
+} from "@/components/Witnesses/VotesChange";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import AutocompleteInput from "@/components/ui/AutoCompleteInput";
 import WitnessScheduleIcon from "@/components/WitnessScheduleIcon";
 import ScrollTopButton from "@/components/ScrollTopButton";
@@ -40,6 +62,7 @@ import { config } from "@/Config";
 import NoResult from "@/components/NoResult";
 import { useHiveChainContext } from "@/contexts/HiveChainContext";
 import Hive from "@/types/Hive";
+import { deploySettings } from "@/utils/deploySettings";
 import PageTitle from "@/components/PageTitle";
 import useDynamicGlobal from "@/hooks/api/homePage/useDynamicGlobal";
 
@@ -169,6 +192,9 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
     isOrderAscending: true,
   });
 
+  const [votesChangeSelection, setVotesChangeSelection] =
+    useState<VotesChangeSelection>("total");
+
   const [page, setPage] = useState(1);
   const pageSize = config.witnessesPerPages.witnesses;
   const initedPageFromUrl = React.useRef(false);
@@ -211,21 +237,81 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
 
   // When filtering by voter, fetch a larger window so lower-ranked
   // witnesses can still resolve.
-  const { witnessesData, isWitnessDataLoading } = useWitnesses(
-    voterFilter ? config.votedWitnessesLimit : pageSize,
-    voterFilter ? SORT_KEY_BY_CELL["rank"] : sort.orderBy,
-    voterFilter ? "asc" : sort.isOrderAscending ? "asc" : "desc",
-    true,
-    voterFilter ? 1 : page
-  );
+  // Missed 24h/7d come from another API, and the API can't sort by the votes
+  // change breakdown, so for those sorts the top of the list is loaded at once
+  // and sorted and paged here.
+  const isMissedSort =
+    !voterFilter && MISSED_SORT_FIELDS.includes(sort.orderBy);
+  const isChangeSort =
+    !voterFilter && CHANGE_SORT_FIELDS.includes(sort.orderBy);
+  const isClientPaged = isMissedSort || isChangeSort;
+  const isClientList = !!voterFilter || isClientPaged;
+  const { witnessesData, isWitnessDataLoading, isWitnessDataPreviousData } =
+    useWitnesses(
+      isClientList ? config.votedWitnessesLimit : pageSize,
+      isClientList ? SORT_KEY_BY_CELL["rank"] : sort.orderBy,
+      isClientList ? "asc" : sort.isOrderAscending ? "asc" : "desc",
+      true,
+      isClientList ? 1 : page
+    );
 
   const { latestVersion, totalWitnesses } = useLatestWitnessVersion();
+  const recentMissed = useRecentMissedBlocks();
+  const { getRecentMissed } = recentMissed;
+
+  // Switching between the server-paged list and the 400-row list keeps the old
+  // rows until the new list arrives; showing them re-sorted would mislead.
+  const [loadedAsClientList, setLoadedAsClientList] = useState(isClientList);
+  useEffect(() => {
+    if (witnessesData && !isWitnessDataPreviousData)
+      setLoadedAsClientList(isClientList);
+  }, [witnessesData, isWitnessDataPreviousData, isClientList]);
+  const isSwitchingList =
+    isWitnessDataPreviousData && loadedAsClientList !== isClientList;
+
+  // A missed sort needs that window's data; until it arrives the rows would
+  // only be in rank order while the header claims otherwise.
+  const isMissedSortDataUnknown =
+    isMissedSort &&
+    (sort.orderBy === "missed_24h"
+      ? recentMissed.isDayUnknown
+      : recentMissed.isWeekUnknown);
+  const isMissedSortFailed = isMissedSortDataUnknown && recentMissed.isError;
+
+  // The missed columns vanish when the node can't serve them, and a failed
+  // window has nothing to sort by; don't leave the table in a sort nobody can see.
+  useEffect(() => {
+    if (isMissedSort && (!recentMissed.isAvailable || isMissedSortFailed))
+      setSort({ orderBy: SORT_KEY_BY_CELL["rank"], isOrderAscending: true });
+  }, [isMissedSort, recentMissed.isAvailable, isMissedSortFailed]);
+
+  // A node without the breakdown shows the old votes cell, so there is no
+  // change column to sort by.
+  const showVotesChange = hasVotesChangeBreakdown(witnessesData?.witnesses);
+  // Checked on the sort itself, not isChangeSort: the voter view also keeps it.
+  const isChangeSortSelected = CHANGE_SORT_FIELDS.includes(sort.orderBy);
+  useEffect(() => {
+    if (
+      isChangeSortSelected &&
+      witnessesData &&
+      !isWitnessDataPreviousData &&
+      !showVotesChange
+    )
+      setSort({ orderBy: SORT_KEY_BY_CELL["rank"], isOrderAscending: true });
+  }, [
+    isChangeSortSelected,
+    witnessesData,
+    isWitnessDataPreviousData,
+    showVotesChange,
+  ]);
+  const changeSortWindow: VotesChangeWindowKey =
+    sort.orderBy === "votes_change_7d" ? "7d" : "today";
 
   useEffect(() => {
-    if (!totalWitnesses || voterFilter) return;
+    if (!totalWitnesses || isClientList) return;
     const lastPage = Math.max(1, Math.ceil(totalWitnesses / pageSize));
     if (page > lastPage) setPage(lastPage);
-  }, [totalWitnesses, page, pageSize, voterFilter]);
+  }, [totalWitnesses, page, pageSize, isClientList]);
 
   const { hiveChain } = useHiveChainContext();
   const { dynamicGlobalData } = useDynamicGlobal() as any;
@@ -255,6 +341,7 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
   } = useWitnessVoteChain(voterFilter || "");
 
   const { username, isLoggedIn } = useAuth();
+  const { settings } = useSettings();
 
   // Logged-in user's proxy chain — drives the proxy banner.
   const { proxyChain: userProxyChain } = useWitnessVoteChain(
@@ -263,7 +350,8 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
 
   // Hidden only while viewing someone else's votes: the actions would not be
   // theirs to take. Guests keep it, since the controls there prompt sign-in.
-  const showVoteColumn = !voterFilter || voterFilter === username;
+  const showVoteColumn =
+    deploySettings.login && (!voterFilter || voterFilter === username);
 
   // Local vote overrides so the filter reflects clicks before the chain commits.
   const [localVoteChanges, setLocalVoteChanges] = useState<
@@ -297,8 +385,27 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
   ]);
 
   const sortedFilteredWitnesses = useMemo(() => {
-    if (!voterFilter || filteredWitnesses.length === 0)
+    if (!isClientList || filteredWitnesses.length === 0)
       return filteredWitnesses;
+    if (MISSED_SORT_FIELDS.includes(sort.orderBy)) {
+      const missed = (w: any) => {
+        const recent = getRecentMissed(w.witness_name);
+        const row = sort.orderBy === "missed_24h" ? recent.day : recent.week;
+        return row?.missed_count ?? 0;
+      };
+      const dir = sort.isOrderAscending ? 1 : -1;
+      return [...filteredWitnesses].sort(
+        (a: any, b: any) => (missed(a) - missed(b)) * dir || a.rank - b.rank
+      );
+    }
+    if (CHANGE_SORT_FIELDS.includes(sort.orderBy)) {
+      const change = (w: any) =>
+        Number(getVotesChange(w, changeSortWindow, votesChangeSelection) ?? 0);
+      const dir = sort.isOrderAscending ? 1 : -1;
+      return [...filteredWitnesses].sort(
+        (a: any, b: any) => (change(a) - change(b)) * dir || a.rank - b.rank
+      );
+    }
     const apiFieldToObjField: Record<string, string> = {
       rank: "rank",
       witness: "witness_name",
@@ -328,7 +435,25 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
         String(av).localeCompare(String(bv), undefined, { numeric: true }) * dir
       );
     });
-  }, [filteredWitnesses, voterFilter, sort]);
+  }, [
+    filteredWitnesses,
+    isClientList,
+    sort,
+    getRecentMissed,
+    changeSortWindow,
+    votesChangeSelection,
+  ]);
+
+  const pagedWitnesses = useMemo(
+    () =>
+      isClientPaged
+        ? sortedFilteredWitnesses.slice((page - 1) * pageSize, page * pageSize)
+        : sortedFilteredWitnesses,
+    [isClientPaged, sortedFilteredWitnesses, page, pageSize]
+  );
+  const totalListed = isClientPaged
+    ? sortedFilteredWitnesses.length
+    : witnessesData?.total_witnesses;
 
   // Exports the page on screen — the same rows, in the same order, as the table.
   // Vests are converted to HP so the file reads like the table rather than raw
@@ -348,32 +473,72 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
         )
       : String(vests ?? "");
 
+  const signedExportHp = (vests: string | number) => {
+    const { sign, abs } = splitVestsSign(vests);
+    return `${sign === "-" ? "-" : ""}${toHp(abs)}`;
+  };
+  const signedExportVests = (vests: string | number) => {
+    const { sign, abs } = splitVestsSign(vests);
+    return `${sign === "-" ? "-" : ""}${relocalizeAmount(formatNumber(abs || 0, true), locale)} ${t("common.vests")}`;
+  };
+  // The per-cause columns follow the HP / VESTS display setting, like the
+  // table; without the breakdown the export already gives both units.
+  const exportVests = showVotesChange && settings.displayVestHpMode === "vests";
+
   const num = (value: number | string | undefined) =>
     Number(value ?? 0).toLocaleString(locale);
 
-  const prepareExportData = () =>
-    sortedFilteredWitnesses.map((witness: any) => ({
-      [t("common.rank")]: num(witness.rank),
-      [t("common.name")]: witness.witness_name,
-      [t("witnesses.votes")]: toHp(witness.vests),
-      [t("common.vests")]: relocalizeAmount(
-        formatNumber(witness.vests || 0, true),
-        locale
-      ),
-      [t("witnesses.votesChange")]: toHp(witness.votes_daily_change),
-      [t("common.vestsChange")]: relocalizeAmount(
-        formatNumber(witness.votes_daily_change || 0, true),
-        locale
-      ),
-      [t("witnesses.voters")]: num(witness.voters_num),
-      [t("witnesses.votersChange")]: num(witness.voters_num_daily_change),
-      [t("witnesses.missedblocks")]: num(witness.missed_blocks),
-      [t("witnesses.blocksize")]: num(witness.block_size),
-      [t("witnesses.apr")]: formatPercent(witness.hbd_interest_rate, locale),
-      [t("witnesses.pricefeed")]: num(witness.price_feed),
-      [t("witnesses.feedage")]: witness.feed_updated_at,
-      [t("witnesses.version")]: witness.version,
-    }));
+  // Built only when its inputs change: with the cause columns it converts about
+  // 20 amounts to HP per row.
+  const exportData = useMemo(
+    () =>
+      pagedWitnesses.map((witness: any) => ({
+        [t("common.rank")]: num(witness.rank),
+        [t("common.name")]: witness.witness_name,
+        [t("witnesses.votes")]: toHp(witness.vests),
+        [t("common.vests")]: relocalizeAmount(
+          formatNumber(witness.vests || 0, true),
+          locale
+        ),
+        ...votesChangeExportColumns(
+          witness,
+          showVotesChange,
+          t,
+          exportVests ? signedExportVests : signedExportHp,
+          (vests) => relocalizeAmount(formatNumber(vests || 0, true), locale)
+        ),
+        [t("witnesses.voters")]: num(witness.voters_num),
+        [t("witnesses.votersChange")]: num(witness.voters_num_daily_change),
+        [t("witnesses.missedblocks")]: num(witness.missed_blocks),
+        ...(recentMissed.isAvailable && {
+          [t("witnesses.missedToday")]: recentMissed.isDayUnknown
+            ? "--"
+            : num(getRecentMissed(witness.witness_name).day?.missed_count),
+          [t("witnesses.missed7Days")]: recentMissed.isWeekUnknown
+            ? "--"
+            : num(getRecentMissed(witness.witness_name).week?.missed_count),
+        }),
+        [t("witnesses.blocksize")]: num(witness.block_size),
+        [t("witnesses.apr")]: formatPercent(witness.hbd_interest_rate, locale),
+        [t("witnesses.pricefeed")]: num(witness.price_feed),
+        [t("witnesses.feedage")]: witness.feed_updated_at,
+        [t("witnesses.version")]: witness.version,
+      })),
+    // toHp, num and the signed formatters are rebuilt each render from these inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      pagedWitnesses,
+      showVotesChange,
+      exportVests,
+      recentMissed,
+      getRecentMissed,
+      hiveChain,
+      totalVestingFundHive,
+      totalVestingShares,
+      t,
+      locale,
+    ]
+  );
 
   const handleSortBy = (clickedSortKey: string) => {
     if (!clickedSortKey || !SORT_KEY_BY_CELL[clickedSortKey]) return;
@@ -383,11 +548,27 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
     setPage(1);
     setSort((prevSort) => ({
       orderBy: apiFieldForSort,
+      // Most misses first, and the biggest gain (or loss, for a cause that
+      // only lowers votes) first, are the useful first views.
       isOrderAscending:
         apiFieldForSort === prevSort.orderBy
           ? !prevSort.isOrderAscending
-          : true,
+          : CHANGE_SORT_FIELDS.includes(apiFieldForSort)
+            ? LOSS_CAUSES.includes(votesChangeSelection)
+            : !MISSED_SORT_FIELDS.includes(apiFieldForSort),
     }));
+  };
+
+  const handleVotesChangeSelection = (selection: VotesChangeSelection) => {
+    setVotesChangeSelection(selection);
+    // Keep a change sort, but start it from the end that matters for the cause.
+    if (CHANGE_SORT_FIELDS.includes(sort.orderBy)) {
+      setPage(1);
+      setSort((prevSort) => ({
+        ...prevSort,
+        isOrderAscending: LOSS_CAUSES.includes(selection),
+      }));
+    }
   };
 
   if (isWitnessDataLoading) {
@@ -473,6 +654,8 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
             )}
 
             {isWitnessDataLoading ||
+            isSwitchingList ||
+            isMissedSortDataUnknown ||
             !router.isReady ||
             (voterFilter && isFilterLoading) ? (
               <div className="flex justify-center items-center py-12">
@@ -494,7 +677,7 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
                   liveDataEnabled={false}
                 />
 
-                {!voterFilter && !!witnessesData.total_witnesses && (
+                {!voterFilter && !!totalListed && (
                   <div className="flex justify-center w-full mt-4">
                     <div className="flex w-full justify-center items-center flex-wrap bg-theme">
                       <div className="flex items-center justify-center w-full md:ms-auto md:w-3/4">
@@ -502,14 +685,14 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
                           currentPage={page}
                           onPageChange={setPage}
                           pageSize={pageSize}
-                          totalCount={witnessesData.total_witnesses}
+                          totalCount={totalListed}
                         />
                       </div>
                       <div className="flex items-center mt-2 md:ms-auto w-full md:w-auto justify-center md:justify-end mb-2">
                         <JumpToPage
                           currentPage={page}
                           onPageChange={setPage}
-                          totalCount={witnessesData.total_witnesses}
+                          totalCount={totalListed}
                           pageSize={pageSize}
                         />
                       </div>
@@ -524,9 +707,42 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
                       dataType="witnesses.dataType"
                     />
                   )}
-                  <div className="ms-auto flex items-center gap-x-4">
+                  <div className="ms-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+                    {showVotesChange && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span
+                          id="votes-change-cause-label"
+                          className="whitespace-nowrap"
+                        >
+                          {t("witnesses.votesChangeShownBy")}
+                        </span>
+                        <Select
+                          value={votesChangeSelection}
+                          onValueChange={(v) =>
+                            handleVotesChangeSelection(
+                              v as VotesChangeSelection
+                            )
+                          }
+                        >
+                          <SelectTrigger
+                            className="h-8 w-44 text-xs"
+                            data-testid="votes-change-cause"
+                            aria-labelledby="votes-change-cause-label"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {VOTES_CHANGE_SELECTIONS.map((cause) => (
+                              <SelectItem key={cause} value={cause}>
+                                {t(causeLabelKey(cause))}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                     <DataExport
-                      data={prepareExportData()}
+                      data={exportData}
                       filename={`${t("witnesses.exportFileName")}_${
                         voterFilter
                           ? voterFilter
@@ -538,7 +754,7 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
 
                 <Card className="w-full rounded">
                   <WitnessesTable
-                    witnesses={sortedFilteredWitnesses}
+                    witnesses={pagedWitnesses}
                     sort={sort}
                     onSortBy={handleSortBy}
                     showVoteColumn={showVoteColumn}
@@ -546,6 +762,10 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
                     hiveChain={hiveChain}
                     totalVestingFundHive={totalVestingFundHive}
                     totalVestingShares={totalVestingShares}
+                    recentMissed={recentMissed}
+                    showVotesChange={showVotesChange}
+                    votesChangeSelection={votesChangeSelection}
+                    rankMoveWindow={changeSortWindow}
                     onOpenVoters={(name) => {
                       setVoterAccount(name);
                       setIsVotersOpen(true);
@@ -555,7 +775,9 @@ export default function Witnesses({ meta }: { meta: SeoMeta }) {
                       setIsVotesHistoryOpen(true);
                     }}
                     onVoteChange={handleVoteChange}
-                    compareSelection={compareSelection}
+                    compareSelection={
+                      deploySettings.tools ? compareSelection : undefined
+                    }
                   />
                 </Card>
               </>

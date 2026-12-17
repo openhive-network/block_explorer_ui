@@ -1,29 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
 
 import fetchingService from "@/services/FetchingService";
+import { RewardBalances, hasRewardsToClaim } from "@/utils/claimRewards";
 
-const REFRESH_MS = 5 * 60 * 1000;
+// Shared with useGovernanceWeight, which reads the same account. STALE_MS
+// covers the gap after a claim, when the cache is zeroed before the node has
+// the block: a newly opened menu must not re-read the old balances.
+export const ACCOUNT_QUERY_OPTIONS = {
+  refetchInterval: 5 * 60 * 1000,
+  staleTime: 10 * 1000,
+  refetchOnWindowFocus: false,
+} as const;
 
-// True when the account has any author/curation reward waiting to be claimed.
+// The account's author/curation rewards waiting to be claimed.
 const useUnclaimedRewards = (accountName: string | null) => {
-  const { data: hasUnclaimedRewards = false } = useQuery({
+  const { data: rewards } = useQuery({
     queryKey: ["unclaimedRewards", accountName],
     queryFn: () => fetchingService.findAccounts([accountName as string]),
-    select: ({ accounts }) => {
-      const account = accounts[0];
-      if (!account) return false;
-      return [
-        account.reward_hive_balance,
-        account.reward_hbd_balance,
-        account.reward_vesting_balance,
-      ].some((balance) => balance.amount !== "0");
-    },
+    select: ({ accounts }): RewardBalances | undefined => accounts[0],
     enabled: !!accountName,
-    refetchInterval: REFRESH_MS,
-    refetchOnWindowFocus: false,
+    ...ACCOUNT_QUERY_OPTIONS,
   });
 
-  return { hasUnclaimedRewards };
+  return {
+    rewards,
+    hasUnclaimedRewards: !!rewards && hasRewardsToClaim(rewards),
+  };
 };
 
 export default useUnclaimedRewards;
