@@ -32,7 +32,7 @@ branches:
 # How this project's suites execute (#13892): one kind, stated once.
 environment:
   kind: "container"
-  image: "registry.gitlab.syncad.com/hive/block_explorer_ui/aidev-tests@sha256:7cbd3b6dd72df1c4e14ded18759fc97d6102a929eaaa54d8a301ee3bc47ce0d0"
+  image: "registry.gitlab.syncad.com/hive/block_explorer_ui/aidev-tests@sha256:1947e4eb2c2c81d4198807545ebd0f6f15f58bc4b4eb8207b96c6d9f63941131"
   inputs: ["pnpm-lock.yaml"]
 
 issues:
